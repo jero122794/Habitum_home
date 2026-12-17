@@ -146,7 +146,7 @@ const beadMaterial = (shared: Record<string, { value: unknown }>) =>
         float f = 1. - max(dot(N, V), 0.);
         vec2 p = N.xy; float q = length(p), aa = fwidth(q) + .02;
         vec2 o = p - .17 * vec2(cos(vS * 3.), sin(vS * 5.)); float ro = length(o), a = atan(o.y, o.x);
-        float nuc = .27 + .035 * sin(a * 5. + vS * 3.) + .02 * sin(a * 8. - vS * 2.) + .03 * sin(a + vS);
+        float nuc = .27 + .022 * sin(a * floor(4. + mod(vS * 1.3, 4.)) + vS * 3.) + .028 * sin(a * 2. - vS * 2.) + .035 * sin(a + vS);
         float core = 1. - smoothstep(nuc - aa, nuc + aa, ro);
         float ring = 1. - smoothstep(nuc + .05, nuc + .17 + aa, ro);
         float fibre = pow(abs(sin(a * 11. + sin(ro * 9. + vS) * 1.2)), 5.) * smoothstep(nuc, .8, ro);
