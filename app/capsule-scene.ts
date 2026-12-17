@@ -125,24 +125,38 @@ const shellMaterial = (shared: Record<string, { value: unknown }>) =>
       }`,
   });
 
+/* Cada gránulo es una célula: pared oscura, cuerpo azul con fibras y núcleo claro irregular. */
 const beadMaterial = (shared: Record<string, { value: unknown }>) =>
   new ShaderMaterial({
     uniforms: shared as never,
     vertexShader: /* glsl */ `
-      attribute vec3 tint; varying vec3 vN, vV, vT;
+      attribute vec3 tint; attribute float seed;
+      varying vec3 vN, vV, vT; varying float vS;
       void main(){
-        vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.);
-        vV = -mv.xyz; vT = tint;
+        /* Contorno algo irregular, distinto en cada una. */
+        vec3 p = position * (1. + .09 * sin(position.x * 2.6 + seed) * sin(position.y * 2.9 + seed * 1.7));
+        vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.);
+        vV = -mv.xyz; vT = tint; vS = seed;
         vN = normalMatrix * mat3(instanceMatrix) * normal; gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */ `
-      varying vec3 vN, vV, vT;
+      varying vec3 vN, vV, vT; varying float vS;
       void main(){
         vec3 N = normalize(vN), V = normalize(vV);
         float f = 1. - max(dot(N, V), 0.);
-        float l = smoothstep(-.9, .9, dot(N, normalize(vec3(-.35, .8, .5))));
-        vec3 c = vT * mix(.34, 1.06, l) + vec3(.75, .85, 1.) * pow(f, 3.) * .3;
-        c += pow(max(dot(N, normalize(normalize(vec3(-.35, .8, .5)) + V)), 0.), 60.) * .6;
+        vec2 p = N.xy; float q = length(p), aa = fwidth(q) + .02;
+        vec2 o = p - .17 * vec2(cos(vS * 3.), sin(vS * 5.)); float ro = length(o), a = atan(o.y, o.x);
+        float nuc = .27 + .035 * sin(a * 5. + vS * 3.) + .02 * sin(a * 8. - vS * 2.) + .03 * sin(a + vS);
+        float core = 1. - smoothstep(nuc - aa, nuc + aa, ro);
+        float ring = 1. - smoothstep(nuc + .05, nuc + .17 + aa, ro);
+        float fibre = pow(abs(sin(a * 11. + sin(ro * 9. + vS) * 1.2)), 5.) * smoothstep(nuc, .8, ro);
+        float wall = smoothstep(.84 - aa, .97, q);
+        float light = mix(.80, 1.10, smoothstep(-.8, .8, dot(N, normalize(vec3(-.35, .8, .5)))));
+        vec3 c = mix(vT, vec3(.10, .30, .74), fibre * .32);
+        c = mix(c, vec3(.03, .14, .50), ring * .95);
+        c = mix(c, vec3(.95, .985, 1.), core);
+        c = mix(c, vec3(.035, .16, .54), wall * .9) * light;
+        c += pow(max(dot(N, normalize(normalize(vec3(-.45, .75, .6)) + V)), 0.), 70.) * .2;
         gl_FragColor = vec4(c, 1.);
       }`,
   });
@@ -238,15 +252,16 @@ export function mountCapsule(
   const barR = new Mesh(barGeometry(1), [white, edge]);
   root.add(barL, barR);
 
-  /* Gránulos */
+  /* Gránulos: células diminutas */
   const beadGeo = new SphereGeometry(1, 18, 14);
-  const tints = ["#ffffff", "#ffffff", "#dfe9f7", "#a9c0e4", "#5f83c4", "#27406f"].map((h) => {
+  const tints = ["#dcebfd", "#c2dcfb", "#a3cbfa", "#7db4f8", "#569bf2", "#b5d3fa"].map((h) => {
     const n = parseInt(h.slice(1), 16);
     return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
   });
   let s = 7;
   const rnd = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
   const tint = new Float32Array(BEADS * 3);
+  const seeds = new Float32Array(BEADS).map((_, i) => (i * 2.39996) % 6.283);
   const data = Array.from({ length: BEADS }, (_, i) => {
     tint.set(tints[Math.floor(rnd() * tints.length)], i * 3);
     return {
@@ -255,13 +270,14 @@ export function mountCapsule(
       y: (rnd() + rnd() - 1) * 0.46,
       far: 2.2 + rnd() * 3.2,
       farY: (rnd() - 0.5) * 6.5,
-      size: 0.028 + 0.042 * rnd() ** 1.6,
+      size: 0.034 + 0.038 * rnd() ** 1.6,
       w: 0.25 + rnd() * 0.35,
       lag: rnd(),
       ph: rnd() * 6.28,
     };
   });
   beadGeo.setAttribute("tint", new InstancedBufferAttribute(tint, 3) as BufferAttribute);
+  beadGeo.setAttribute("seed", new InstancedBufferAttribute(seeds, 1) as BufferAttribute);
   const beads = new InstancedMesh(beadGeo, beadMaterial(shared), BEADS);
   beads.frustumCulled = false;
   root.add(beads);
