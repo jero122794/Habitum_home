@@ -176,7 +176,7 @@ const cellMaterial = (shared: Record<string, { value: unknown }>) =>
 
         /* Luz que entra por arriba y se concentra en el lado opuesto, como en una gota. */
         float through = smoothstep(.15, .95, dot(n, normalize(vec2(.35, -.94)))) * smoothstep(1.02, .72, q);
-        c = mix(c, vec3(.93, .97, 1.), through * .55);
+        c = mix(c, vec3(.93, .97, 1.), through * .34);
         float shade = smoothstep(.2, 1., dot(n, normalize(vec2(-.35, .94))));
         c = mix(c, blue * .75, shade * .30);
 
@@ -199,13 +199,13 @@ const cellMaterial = (shared: Record<string, { value: unknown }>) =>
         }
 
         /* Filo de luz y reflejo húmedo, sin línea oscura. */
-        c += vec3(.80, .90, 1.) * smoothstep(.80, .95, q) * (1. - smoothstep(.97, 1.02, q)) * .16 * sharp;
+        c += vec3(.80, .90, 1.) * smoothstep(.80, .95, q) * (1. - smoothstep(.97, 1.02, q)) * .08 * sharp;
         /* Cerca del borde la pared se ve de canto: un velo azul, no una línea. */
         c = mix(c, deep, smoothstep(.70, .93, q) * (1. - smoothstep(.95, 1.03, q)) * .42 * sharp);
         vec2 hl = n - vec2(-.36, .46);
         float spec = exp(-dot(hl, hl) * 42.) * sharp;
-        c += spec * .55; a = max(a, spec * .8);
-        c += vec3(.55, .70, 1.) * vLit * (.08 + .14 * z);
+        c += spec * .22; a = max(a, spec * .5);
+        c += vec3(.55, .70, 1.) * vLit * (.03 + .06 * z);
         c += grain(gl_FragCoord.xy) * .025;
         gl_FragColor = vec4(c, clamp(a, 0., .94) * mask * mix(1., .62, smoothstep(0., .5, vBlur)));
       }`,
