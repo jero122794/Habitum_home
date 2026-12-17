@@ -1,0 +1,43 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #0b101c;
+}
+
+.hero {
+  position: relative;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  /* Colores tomados de los bordes de la imagen: se ven mientras carga
+     y rellenan los lados en pantallas ultra anchas. */
+  background: linear-gradient(#060a13 0%, #090e1b 10%, #0f1626 20%, #192339 30%, #2a3753 40%, #465574 50%, #687895 60%, #8f9fb5 70%, #a9b7c8 80%, #bcc8d4 90%, #c5d0da 100%);
+}
+
+.hero-image {
+  object-fit: cover;
+  object-position: center;
+}
+
+/* Muy ancho (ultrawide, móvil horizontal): mostrar la imagen completa
+   en alto para no cortar el símbolo, fundiendo los lados con el fondo. */
+@media (min-aspect-ratio: 9 / 4) {
+  .hero .hero-image {
+    left: 50% !important;
+    right: auto !important;
+    width: auto !important;
+    aspect-ratio: 1284 / 701;
+    transform: translateX(-50%);
+    mask-image: linear-gradient(to right, transparent, #000 25%, #000 75%, transparent);
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
