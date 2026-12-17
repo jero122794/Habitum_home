@@ -33,6 +33,41 @@ body {
   }
 }
 
+.hero-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 0.4s ease-out;
+}
+
+.hero-canvas[data-ready="true"] {
+  opacity: 1;
+}
+
+/* Zona sensible sobre la cápsula */
+.hero-hit {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(80vw, 38vh);
+  height: 74vh;
+  transform: translate(-50%, -50%);
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hero-hit:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 6px;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
