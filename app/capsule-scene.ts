@@ -1,14 +1,12 @@
 import {
-  BufferAttribute,
   CircleGeometry,
   Color,
   CylinderGeometry,
   ExtrudeGeometry,
   Group,
   InstancedBufferAttribute,
-  InstancedMesh,
+  InstancedBufferGeometry,
   LatheGeometry,
-  Matrix4,
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
@@ -16,7 +14,6 @@ import {
   Scene,
   ShaderMaterial,
   Shape,
-  SphereGeometry,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -125,39 +122,92 @@ const shellMaterial = (shared: Record<string, { value: unknown }>) =>
       }`,
   });
 
-/* Cada gránulo es una célula: pared oscura, cuerpo azul con fibras y núcleo claro irregular. */
-const beadMaterial = (shared: Record<string, { value: unknown }>) =>
+/* Células translúcidas: la luz las atraviesa, el borde es un brillo y el núcleo se intuye dentro.
+   Son planos que miran a la cámara; el volumen se calcula en el shader. */
+const cellMaterial = (shared: Record<string, { value: unknown }>) =>
   new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
     uniforms: shared as never,
     vertexShader: /* glsl */ `
-      attribute vec3 tint; attribute float seed;
-      varying vec3 vN, vV, vT; varying float vS;
+      attribute vec4 iPos; attribute vec3 iInfo;
+      varying vec2 vP; varying vec3 vInfo; varying float vBlur, vLit;
+      uniform vec3 uGap; uniform float uGlow;
       void main(){
-        /* Contorno algo irregular, distinto en cada una. */
-        vec3 p = position * (1. + .09 * sin(position.x * 2.6 + seed) * sin(position.y * 2.9 + seed * 1.7));
-        vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.);
-        vV = -mv.xyz; vT = tint; vS = seed;
-        vN = normalMatrix * mat3(instanceMatrix) * normal; gl_Position = projectionMatrix * mv;
+        vec4 w = modelMatrix * vec4(iPos.xyz, 1.);
+        /* Profundidad de campo: nítidas cerca del plano de la cápsula, suaves delante y detrás. */
+        vBlur = clamp((abs(w.z - .25) - .34) * .42, 0., .42);
+        vLit = uGlow * exp(-dot(w.xyz - uGap, w.xyz - uGap) * 1.5);
+        vP = position.xy * (1.3 + vBlur); vInfo = iInfo;
+        vec4 c = viewMatrix * w; c.xy += vP * iPos.w;
+        gl_Position = projectionMatrix * c;
       }`,
     fragmentShader: /* glsl */ `
-      varying vec3 vN, vV, vT; varying float vS;
+      varying vec2 vP; varying vec3 vInfo; varying float vBlur, vLit;
+      ${GRAIN}
+      float h2(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
+      float ns(vec2 p){
+        vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+        return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y);
+      }
       void main(){
-        vec3 N = normalize(vN), V = normalize(vV);
-        float f = 1. - max(dot(N, V), 0.);
-        vec2 p = N.xy; float q = length(p), aa = fwidth(q) + .02;
-        vec2 o = p - .17 * vec2(cos(vS * 3.), sin(vS * 5.)); float ro = length(o), a = atan(o.y, o.x);
-        float nuc = .27 + .022 * sin(a * floor(4. + mod(vS * 1.3, 4.)) + vS * 3.) + .028 * sin(a * 2. - vS * 2.) + .035 * sin(a + vS);
-        float core = 1. - smoothstep(nuc - aa, nuc + aa, ro);
-        float ring = 1. - smoothstep(nuc + .05, nuc + .17 + aa, ro);
-        float fibre = pow(abs(sin(a * 11. + sin(ro * 9. + vS) * 1.2)), 5.) * smoothstep(nuc, .8, ro);
-        float wall = smoothstep(.84 - aa, .97, q);
-        float light = mix(.80, 1.10, smoothstep(-.8, .8, dot(N, normalize(vec3(-.35, .8, .5)))));
-        vec3 c = mix(vT, vec3(.10, .30, .74), fibre * .32);
-        c = mix(c, vec3(.03, .14, .50), ring * .95);
-        c = mix(c, vec3(.95, .985, 1.), core);
-        c = mix(c, vec3(.035, .16, .54), wall * .9) * light;
-        c += pow(max(dot(N, normalize(normalize(vec3(-.45, .75, .6)) + V)), 0.), 70.) * .2;
-        gl_FragColor = vec4(c, 1.);
+        float seed = vInfo.x, dense = vInfo.y, spin = vInfo.z;
+        float r = length(vP); vec2 dir = vP / max(r, 1e-4);
+        /* Contorno blando, ligeramente ovalado e irregular. */
+        float cs = cos(spin), sn = sin(spin); vec2 e = mat2(cs, -sn, sn, cs) * dir;
+        float edge = 1. + .07 * (e.x * e.x - .5) + .13 * (ns(e * 1.3 + seed) - .5) + .05 * (ns(e * 3.1 - seed) - .5);
+        float q = r / edge, aa = fwidth(q);
+        float soft = aa * 1.3 + .03 + vBlur;
+        float mask = 1. - smoothstep(1. - soft, 1. + vBlur * .6, q);
+        if (mask < .004) discard;
+        float sharp = 1. - smoothstep(.0, .4, vBlur);
+        float z = sqrt(max(1. - q * q, 0.)); vec2 n = vP / edge;
+        vec2 t = mat2(cs, -sn, sn, cs) * n;
+
+        /* Citoplasma: más grueso en el centro, con grumos muy tenues. */
+        float clump = ns(t * 3.2 + seed * 3.) * .6 + ns(t * 7.5 + seed) * .4;
+        float body = z * (.42 + .40 * dense) * (.72 + .56 * clump);
+        /* Membrana: el borde acumula color y luego luz. */
+        float rim = pow(1. - z, 2.2);
+
+        vec3 pale = vec3(.80, .90, 1.), blue = vec3(.20, .46, .86), deep = vec3(.05, .15, .42);
+        vec3 c = mix(pale, blue, clamp(body * 1.05 + rim * .62, 0., 1.));
+        float a = .34 + body * .66 + rim * .58;
+
+        /* Luz que entra por arriba y se concentra en el lado opuesto, como en una gota. */
+        float through = smoothstep(.15, .95, dot(n, normalize(vec2(.35, -.94)))) * smoothstep(1.02, .72, q);
+        c = mix(c, vec3(.93, .97, 1.), through * .55);
+        float shade = smoothstep(.2, 1., dot(n, normalize(vec2(-.35, .94))));
+        c = mix(c, blue * .75, shade * .30);
+
+        /* Núcleo: un volumen difuso, descentrado y con nucléolo. */
+        vec2 o = t - .24 * vec2(cos(seed * 3.1), sin(seed * 4.7));
+        o *= mat2(1., .18, -.12, 1.1);
+        float size = .27 + .11 * fract(seed * 2.7), ro = length(o) + .10 * (ns(t * 2.8 - seed * 2.) - .5);
+        float nuc = 1. - smoothstep(size * .55 - vBlur * .3, size * 1.15 + aa + vBlur * .5, ro);
+        float chroma = ns(t * 9. + seed * 5.);
+        c = mix(c, mix(deep, blue, .25 + .35 * chroma * sharp), nuc * (.50 + .25 * dense));
+        a = mix(a, .88, nuc * .85);
+        float dot1 = 1. - smoothstep(.03, .11 + aa, length(o - size * .22 * vec2(sin(seed * 7.), cos(seed * 6.))));
+        c = mix(c, deep * .7, dot1 * nuc * sharp * .7);
+
+        /* Vacuolas claras */
+        for (int k = 0; k < 3; k++) {
+          float fk = float(k); float b = seed * 5. + fk * 2.2;
+          float d = length(t - .60 * vec2(cos(b), sin(b))) / (.10 + .06 * fract(seed * 3.3 + fk * .4));
+          c = mix(c, pale, (1. - smoothstep(.5, 1.1 + aa * 6., d)) * .45 * sharp);
+        }
+
+        /* Filo de luz y reflejo húmedo, sin línea oscura. */
+        c += vec3(.80, .90, 1.) * smoothstep(.80, .95, q) * (1. - smoothstep(.97, 1.02, q)) * .16 * sharp;
+        /* Cerca del borde la pared se ve de canto: un velo azul, no una línea. */
+        c = mix(c, deep, smoothstep(.70, .93, q) * (1. - smoothstep(.95, 1.03, q)) * .42 * sharp);
+        vec2 hl = n - vec2(-.36, .46);
+        float spec = exp(-dot(hl, hl) * 42.) * sharp;
+        c += spec * .55; a = max(a, spec * .8);
+        c += vec3(.55, .70, 1.) * vLit * (.08 + .14 * z);
+        c += grain(gl_FragCoord.xy) * .025;
+        gl_FragColor = vec4(c, clamp(a, 0., .94) * mask * mix(1., .62, smoothstep(0., .5, vBlur)));
       }`,
   });
 
@@ -253,34 +303,42 @@ export function mountCapsule(
   root.add(barL, barR);
 
   /* Gránulos: células diminutas */
-  const beadGeo = new SphereGeometry(1, 18, 14);
-  const tints = ["#dcebfd", "#c2dcfb", "#a3cbfa", "#7db4f8", "#569bf2", "#b5d3fa"].map((h) => {
-    const n = parseInt(h.slice(1), 16);
-    return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
-  });
   let s = 7;
   const rnd = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
-  const tint = new Float32Array(BEADS * 3);
-  const seeds = new Float32Array(BEADS).map((_, i) => (i * 2.39996) % 6.283);
-  const data = Array.from({ length: BEADS }, (_, i) => {
-    tint.set(tints[Math.floor(rnd() * tints.length)], i * 3);
+  const data = Array.from({ length: BEADS }, () => {
     return {
       a: rnd() * Math.PI * 2,
       r: 0.12 + 1.28 * Math.sqrt(rnd()),
       y: (rnd() + rnd() - 1) * 0.46,
       far: 2.2 + rnd() * 3.2,
       farY: (rnd() - 0.5) * 6.5,
-      size: 0.034 + 0.038 * rnd() ** 1.6,
+      size: 0.038 + 0.044 * rnd() ** 1.6,
       w: 0.25 + rnd() * 0.35,
       lag: rnd(),
       ph: rnd() * 6.28,
+      seed: rnd() * 20,
+      dense: rnd(),
+      turn: (rnd() - 0.5) * 0.5,
+      x: 0,
+      yy: 0,
+      z: 0,
+      s: 0,
     };
   });
-  beadGeo.setAttribute("tint", new InstancedBufferAttribute(tint, 3) as BufferAttribute);
-  beadGeo.setAttribute("seed", new InstancedBufferAttribute(seeds, 1) as BufferAttribute);
-  const beads = new InstancedMesh(beadGeo, beadMaterial(shared), BEADS);
+  const quad = new PlaneGeometry(2, 2);
+  const cellGeo = new InstancedBufferGeometry();
+  cellGeo.index = quad.index;
+  cellGeo.setAttribute("position", quad.attributes.position);
+  const iPos = new InstancedBufferAttribute(new Float32Array(BEADS * 4), 4);
+  const iInfo = new InstancedBufferAttribute(new Float32Array(BEADS * 3), 3);
+  cellGeo.setAttribute("iPos", iPos);
+  cellGeo.setAttribute("iInfo", iInfo);
+  cellGeo.instanceCount = BEADS;
+  const beads = new Mesh(cellGeo, cellMaterial(shared));
   beads.frustumCulled = false;
+  beads.renderOrder = 2;
   root.add(beads);
+  const sorted = [...data]; // de atrás hacia delante, necesario para la transparencia
 
   const open = new Spring(0, 62, 11.5);
   const rx = new Spring(0, 40, 11);
@@ -295,7 +353,6 @@ export function mountCapsule(
   let last = 0;
   let slow = 0;
   let first = true;
-  const m = new Matrix4();
   const black = new Color(0x030304);
   const lit = new Color(0xf4f8ff);
 
@@ -366,11 +423,18 @@ export function mountCapsule(
         y = (b.y + Math.sin(t * 0.9 + b.ph) * 0.05) * e;
         sc = clamp(e * 1.6);
       }
-      const z = b.size * sc;
-      m.makeScale(z, z, z).setPosition(Math.cos(a) * r, y, Math.sin(a) * r * 0.9);
-      beads.setMatrixAt(i, m);
+      b.x = Math.cos(a) * r;
+      b.yy = y;
+      b.z = Math.sin(a) * r * 0.9;
+      b.s = b.size * sc;
     }
-    beads.instanceMatrix.needsUpdate = true;
+    sorted.sort((p, n) => p.z - n.z);
+    sorted.forEach((b, i) => {
+      iPos.setXYZW(i, b.x, b.yy, b.z, b.s);
+      iInfo.setXYZ(i, b.seed, b.dense, b.ph + t * b.turn);
+    });
+    iPos.needsUpdate = true;
+    iInfo.needsUpdate = true;
     beads.visible = intro || out > 0.004;
   }
 
